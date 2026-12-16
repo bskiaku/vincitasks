@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+venv
+tests
+*.db
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+captures
+rapport-tests*.xml
+*.md
+Dockerfile
+.dockerignore
