@@ -51,11 +51,6 @@ jobs:
             APP_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Référence immuable de l'image (digest)
-        id: ref
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}" >> "$GITHUB_OUTPUT"
   deploy-recette:
     name: Déploiement recette
     needs: image
@@ -75,7 +70,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Déploiement par digest
-        run: bash scripts/deploy.sh recette "${{ needs.image.outputs.image }}"
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          bash scripts/deploy.sh recette "${IMAGE}"
 
       - name: Test de fumée
         run: bash scripts/smoke-test.sh "${{ needs.image.outputs.version }}"
@@ -99,7 +99,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Déploiement par digest
-        run: bash scripts/deploy.sh production "${{ needs.image.outputs.image }}"
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          bash scripts/deploy.sh production "${IMAGE}"
 
       - name: Test de fumée
         run: bash scripts/smoke-test.sh "${{ needs.image.outputs.version }}"
@@ -111,7 +116,7 @@ jobs:
             echo ""
             echo "| Élément | Valeur |"
             echo "|---|---|"
-            echo "| Image | \`${{ needs.image.outputs.image }}\` |"
+            echo "| Image | \`${IMAGE}\` |"
             echo "| Version | ${{ needs.image.outputs.version }} |"
             echo "| Commit | ${{ github.sha }} |"
             echo "| Auteur | ${{ github.actor }} |"
