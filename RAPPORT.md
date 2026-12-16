@@ -34,9 +34,8 @@ PR #8 (`feat/priorite-taches`) : ajout du champ `priorite` (basse, normale, haut
 - Trois tests ajoutés : priorité par défaut, priorité valide, priorité invalide refusée (400).
 - Branche mise à jour avec `main` par un commit de fusion plutôt qu'un rebase, pour ne pas réécrire l'historique d'une branche déjà poussée.
 - Les trois checks obligatoires étaient verts avant la fusion.
-- Travail en solo : 0 approbation obligatoire, car GitHub interdit d'approuver sa propre PR. La relecture prévue était un commentaire d'un voisin sur la PR.
+- Travail en solo : 0 approbation obligatoire, car GitHub interdit d'approuver sa propre PR. Aucune relecture par un pair n'a pu être obtenue.
 - Écart constaté : la PR a été fusionnée sans relecture ni modèle de PR rempli. Rien ne l'a empêché, puisqu'aucune approbation n'était exigée : avec un binôme, la règle « 1 approbation » aurait bloqué la fusion.
-- Relecture : _à compléter (auteur et date du commentaire de relecture)._
 
 ### Premier pipeline CI (TP 1B)
 
