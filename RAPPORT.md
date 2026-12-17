@@ -108,6 +108,91 @@ Preuve : la PR #7 (`test/pr-bloquee`) casse volontairement `test_health`. Les de
 
 ## Jour 2 – Build, versionnement et déploiement continu
 
+### TP 2A – Construire et publier l'image
+
+#### Dockerfile
+
+| Exigence | Mise en œuvre |
+|---|---|
+| Multi-stage | Étape `build` qui installe les dépendances dans `/install` ; l'image finale ne copie que ce résultat. |
+| Image de base | `python:3.12-slim` |
+| Non root | Utilisateur `vincitasks`, UID 10001 (`USER 10001`) |
+| Serveur | `gunicorn -b 0.0.0.0:8000 wsgi:app` |
+| Version | `ARG APP_VERSION` recopié dans `ENV APP_VERSION` |
+| Base SQLite | `VINCITASKS_DB=/tmp/vincitasks.db` |
+| Healthcheck | Appel de `/health` en Python (pas de curl dans l'image slim) |
+
+Les dépendances sont installées avant la copie du code, ce qui permet de profiter du cache des couches. `.dockerignore` exclut `.git`, `.github`, `.venv`, `tests`, `*.db`, les caches et la documentation.
+
+#### Test en local
+
+![Test local](captures/j2-test-local.png)
+
+`/health` renvoie `{"status":"ok","version":"0.0.1-local"}`, et le conteneur tourne sous `uid=10001(vincitasks)`.
+
+| Image | Taille sur disque | Taille du contenu |
+|---|---|---|
+| `vincitasks:local` (python:3.12-slim) | 196 MB | 47,4 MB |
+| `vincitasks:full` (python:3.12) | 1,64 GB | 422 MB |
+
+L'image slim est environ 8 fois plus légère : elle se déploie plus vite et réduit la surface d'attaque.
+
+#### Publication depuis le pipeline
+
+Le workflow `cd.yml` se déclenche sur `main` et sur les tags `v*.*.*`. Le job `image` a uniquement les permissions `contents: read` et `packages: write`. Il se connecte à GHCR avec `GITHUB_TOKEN` (aucun secret en clair), calcule les tags `type=sha` et `type=semver`, passe `APP_VERSION` en build-arg et utilise le cache `type=gha`.
+
+![Checks obligatoires](captures/j2-pr-checks.png)
+![CD au vert](captures/j2-cd-vert.png)
+
+#### Première version
+
+![Package GHCR](captures/j2-packages.png)
+
+Digest de l'image 1.0.0 :
+`ghcr.io/bskiaku/vincitasks@sha256:bf2602351d370a11722a1bf7acaf356b7bcdca64765fff443699928b0601829c`
+
+**Tag ou digest** : un tag (`1.0.0`, `sha-eda1bfa`) est une étiquette lisible qui peut être déplacée vers une autre image. Le digest `sha256:` est l'empreinte du contenu de l'image : il désigne de façon unique et immuable les mêmes octets, c'est pourquoi on déploie par digest.
+
+### TP 2B – Déploiement continu
+
+| Environnement | Règles |
+|---|---|
+| recette | Aucun reviewer ; branches autorisées : `main` et tags `v*` |
+| production | Required reviewers : bskiaku ; branches autorisées : `main` et tags `v*` |
+
+Le pipeline enchaîne `image` → `deploy-recette` → `deploy-production`. Les jobs de déploiement n'ont que `contents: read` et `packages: read`. Ils déploient par digest (`ghcr.io/bskiaku/vincitasks@sha256:…`), puis lancent un test de fumée qui vérifie la version renvoyée par `/health`. Le job de production écrit un résumé (image, version, commit, auteur) dans `$GITHUB_STEP_SUMMARY`.
+
+![Pipeline complet](captures/j2-cd-deploiement.png)
+![Attente d'approbation](captures/j2-approbation.png)
+
+### TP 2C – Release et retour arrière
+
+#### Release v1.1.0
+
+Le job `release` s'exécute uniquement sur les tags, après la production, avec `contents: write`. Il lance `gh release create --generate-notes --verify-tag`. La release v1.1.0 est publiée.
+
+**Justification semver** : v1.1.0 est un incrément mineur, car elle ajoute une fonctionnalité rétrocompatible : le champ `priorite`, optionnel, avec la valeur par défaut `normale`. Les clients existants de l'API ne sont pas impactés.
+
+#### Workflow de retour arrière
+
+`rollback.yml` (`workflow_dispatch`, entrée `version` obligatoire) s'exécute dans l'environnement `production`, donc avec approbation. Il vérifie le format `X.Y.Z` de la version, tire `ghcr.io/bskiaku/vincitasks:<version>` (et échoue explicitement si l'image n'existe pas), déploie par digest puis lance le test de fumée avec cette version.
+
+#### Exercice d'incident (1.1.0 → 1.0.0)
+
+![Rollback réussi](captures/j2-rollback.png)
+
+| Mesure | Valeur |
+|---|---|
+| Temps de restauration (déclenchement → test de fumée réussi) | 11 min 18 s |
+| Part due à l'attente d'approbation | environ 10 min |
+| Exécution technique | moins d'une minute |
+
+L'essentiel du délai vient de l'attente d'approbation. L'exécution est rapide, car l'image 1.0.0 est déjà dans le registre.
+
+Deux idées pour réduire ce temps :
+1. **Plusieurs approbateurs** (équipe d'astreinte), pour ne pas dépendre de la disponibilité d'une seule personne.
+2. **Retour arrière automatique** si le test de fumée de production échoue, complété par une alerte de monitoring sur `/health` pour détecter plus tôt.
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
