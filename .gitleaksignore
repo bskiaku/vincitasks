@@ -1,2 +1,4 @@
 # STORAGE_SECRET_ACCESS_KEY – secret révoqué le 17/12/2026
 7a30ace7146eb23e95f38c44217604ce487c2d81:app/config.py:generic-api-key:10
+# STORAGE_ACCESS_KEY_ID – identifiant de clé révoqué le 17/12/2026
+7a30ace7146eb23e95f38c44217604ce487c2d81:app/config.py:aws-access-token:9
