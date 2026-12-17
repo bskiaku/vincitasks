@@ -39,7 +39,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Analyse Semgrep
-        run: semgrep scan --config p/python --config p/owasp-topten --sarif --output semgrep.sarif
+        run: semgrep scan --config p/python --config p/owasp-top-ten --sarif --output semgrep.sarif
       - name: Envoi du rapport SARIF
         if: always()
         uses: github/codeql-action/upload-sarif@v4
