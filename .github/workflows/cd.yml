@@ -85,6 +85,8 @@ jobs:
     needs: [image, deploy-recette]
     runs-on: ubuntu-latest
     environment: production
+    env:
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
     permissions:
       contents: read
       packages: read
