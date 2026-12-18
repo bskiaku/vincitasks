@@ -1,5 +1,6 @@
 10021	FAIL	(X-Content-Type-Options absent - correctif simple, non-regression)
 10038	FAIL	(CSP absente - severite moyenne, bloquant (R4/R9))
-10049	FAIL	(Contenu mis en cache - donnees utilisateur, Cache-Control no-store)
+10049	IGNORE	(Meme ID pour contenu cacheable et non-stockable ; no-store verifie par tests/test_en_tetes.py)
 90004	WARN	(CORP absent - API JSON, risque faible, suivi sans blocage)
 10063	WARN	(Permissions-Policy absent - aucune fonction navigateur utilisee)
+10055	WARN	(CSP sans frame-ancestors/form-action - API JSON sans page ni formulaire, risque faible)
