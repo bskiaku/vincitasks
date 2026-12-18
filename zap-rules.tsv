@@ -1,3 +1,4 @@
 10021	FAIL	(X-Content-Type-Options Header Missing)
 10038	WARN	(Content Security Policy (CSP) Header Not Set)
-10049	IGNORE	(Non-Storable Content)
+10049	IGNORE	(Meme ID pour contenu cacheable et non-stockable ; no-store verifie par tests/test_en_tetes.py)
+10055	WARN	(CSP sans frame-ancestors/form-action - API JSON sans page ni formulaire, risque faible)
