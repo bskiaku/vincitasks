@@ -1,3 +1,5 @@
-10021	FAIL	(X-Content-Type-Options Header Missing)
-10038	WARN	(Content Security Policy (CSP) Header Not Set)
-10049	IGNORE	(Non-Storable Content)
+10021	FAIL	(X-Content-Type-Options absent - correctif simple, non-regression)
+10038	FAIL	(CSP absente - severite moyenne, bloquant (R4/R9))
+10049	FAIL	(Contenu mis en cache - donnees utilisateur, Cache-Control no-store)
+90004	WARN	(CORP absent - API JSON, risque faible, suivi sans blocage)
+10063	WARN	(Permissions-Policy absent - aucune fonction navigateur utilisee)
