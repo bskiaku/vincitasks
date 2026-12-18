@@ -13,4 +13,11 @@ def create_app(test_config=None):
         app.config.update(test_config)
     init_db(app)
     app.register_blueprint(bp)
+    @app.after_request
+    def ajouter_en_tetes_securite(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     return app
