@@ -24,7 +24,9 @@ def test_serveur_dev_securise():
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "run":
             kwargs = {k.arg: k.value for k in node.keywords}
-            if "debug" in kwargs:
-                assert not (isinstance(kwargs["debug"], ast.Constant) and kwargs["debug"].value is True)
-            if "host" in kwargs and isinstance(kwargs["host"], ast.Constant):
-                assert kwargs["host"].value != "0.0.0.0"
+            debug = kwargs.get("debug")
+            host = kwargs.get("host")
+            if isinstance(debug, ast.Constant):
+                assert debug.value is not True
+            if isinstance(host, ast.Constant):
+                assert host.value != "0.0.0.0"
