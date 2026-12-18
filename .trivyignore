@@ -1,0 +1,10 @@
+# Exceptions aux règles de la PSSI (règle R8)
+# Format : identifiant, justification, validé par, date d'expiration (30 jours maximum)
+#
+# --- Exception fictive (démonstration du format, aucune vulnérabilité réelle ignorée) ---
+# Identifiant    : CVE-2099-00001
+# Composant      : exemple-lib 1.0.0
+# Justification  : aucun correctif publié ; la fonction vulnérable n'est pas utilisée par VinciTasks
+# Validé par     : RSSI VinciTasks (fictif), le 18/12/2026
+# Expiration     : 17/01/2027 (30 jours) ; à réexaminer avant cette date
+CVE-2099-00001 exp:2027-01-17

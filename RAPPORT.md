@@ -195,4 +195,79 @@ Deux idées pour réduire ce temps :
 
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
+### TP 3B – Pipeline de sécurité
+
+#### Étape 7 · Contenu de `security.yml`
+
+Déclencheurs : `push` sur `main`, `pull_request` vers `main`, `schedule` hebdomadaire (`0 6 * * 1`, lundi 6 h UTC) et `workflow_dispatch`. Le workflow démarre avec `permissions: {}` ; chaque job reçoit ses seuls droits. Les cinq jobs n'ont pas de `needs:` et s'exécutent donc **en parallèle**.
+
+| Job | Outil | Configuration | Bloquant ? | Droits |
+|---|---|---|---|---|
+| `secrets` | gitleaks | historique complet (`fetch-depth: 0`), `.gitleaksignore` | Oui | `contents: read`, `pull-requests: read` |
+| `sast` | Semgrep (conteneur `semgrep/semgrep`) | `--config p/python --config p/owasp-top-ten --sarif`, envoi via `upload-sarif` (même en cas d'échec, `if: always()`) | Non : Semgrep sans `--error` rend 0 même avec des résultats | `contents: read`, `security-events: write` |
+| `bandit` | Bandit | `bandit -r app wsgi.py --severity-level medium` | Oui | `contents: read` |
+| `sca` | pip-audit + Trivy `fs` | `pip-audit -r requirements.txt` ; Trivy `HIGH,CRITICAL`, `ignore-unfixed`, `exit-code: 1` (lancé même si pip-audit échoue) | Oui | `contents: read` |
+| `image` | Trivy `image` + SBOM | `docker build`, scan (mêmes seuils), SBOM CycloneDX archivé 90 jours avec `upload-artifact` | Oui | `contents: read` |
+
+Le SBOM est généré et archivé avec `if: always()` : l'inventaire des composants est conservé (R6, R10) même quand le scan bloque.
+
+**Difficulté rencontrée.** Le job `sast` échouait alors qu'il ne doit pas être bloquant. Semgrep s'arrêtait avec le **code 7** (configuration introuvable) : le ruleset avait été écrit `p/owasp-topten`, qui renvoie 404 sur le registre Semgrep. Le nom correct est `p/owasp-top-ten`. Diagnostic fait en local avec `docker run semgrep/semgrep`, en testant chaque ruleset séparément.
+
+Autre correction : `upload-sarif@v3` a été remplacé par `@v4`, la v3 étant dépréciée.
+
+#### Étape 8 · Contrôles obligatoires sur `main`
+
+Checks ajoutés au ruleset `protect-main` (Settings › Rules › Rulesets › Require status checks to pass), en plus de ceux du jour 1 :
+
+- `Secrets (gitleaks)`
+- `Bandit`
+- `SCA (pip-audit et Trivy)`
+- `Image (Trivy et SBOM)`
+
+`SAST (Semgrep)` n'est volontairement **pas** requis : c'est un rapport, consultable dans Security › Code scanning.
+
+Résultat sur le code actuel (PR #33) : `secrets` passe, car les secrets révoqués sont listés dans `.gitleaksignore`. `bandit`, `sca` et `image` échouent, donc la fusion est bloquée.
+
+<!-- Capture à ajouter : PR #33 bloquée + onglet Security › Code scanning -->
+
+#### Problèmes détectés
+
+**Code (SAST)**
+
+| # | Outil | Règle | Fichier:ligne | Sévérité | Problème |
+|---|---|---|---|---|---|
+| 1 | Bandit | B608 `hardcoded_sql_expressions` | `app/routes.py:72` | Moyenne (confiance basse) | Requête SQL construite par concaténation de `q` |
+| 1 | Semgrep | `tainted-sql-string` | `app/routes.py:72` | ERROR | Même faille : injection SQL (`?q=' OR '1'='1`) |
+| 2 | Bandit | B506 `yaml_load` | `app/routes.py:80` | Moyenne (confiance haute) | `yaml.load(..., Loader=yaml.Loader)` permet d'instancier des objets Python arbitraires |
+| 2 | Semgrep | `avoid-pyyaml-load` | `app/routes.py:80` | ERROR | Même faille : exécution de code via `!!python/object/apply` |
+| 3 | Bandit | B104 `hardcoded_bind_all_interfaces` | `wsgi.py:6` | Moyenne | Écoute sur `0.0.0.0` |
+| 3 | Semgrep | `avoid_app_run_with_bad_host` | `wsgi.py:6` | WARNING | Même ligne : `app.run(host="0.0.0.0", debug=True)`. Le mode debug expose le débogueur Werkzeug, qui permet d'exécuter du code à distance |
+| 4 | Semgrep | `github-actions-mutable-action-tag` | `cd.yml`, `ci.yml`, `rollback.yml`, `security.yml` (14 occurrences) | WARNING | Actions tierces référencées par tag (`@v2`, `@v4`, `@v0.36.0`) et non par SHA : un tag peut être déplacé vers du code malveillant |
+
+Bandit et Semgrep convergent sur les trois failles applicatives. Semgrep va plus loin : il couvre aussi les workflows GitHub Actions, et son analyse de flux (taint) confirme que `q` vient bien de la requête HTTP. Bandit ne fait qu'un repérage syntaxique, d'où sa confiance basse sur B608.
+
+**Dépendances (SCA, pip-audit)** : 14 vulnérabilités distinctes dans 4 paquets.
+
+| Paquet | Version | Vulnérabilités (CVE) | Corrigé en |
+|---|---|---|---|
+| Flask | 3.0.3 | CVE-2026-27205 (en-tête `Vary: Cookie` manquant, fuite de session via cache) | 3.1.3 |
+| Werkzeug | 3.0.3 | CVE-2024-49766, CVE-2024-49767 (DoS sur multipart), CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 (`safe_join` et noms de périphériques Windows) | 3.1.9 |
+| Jinja2 | 3.1.4 | CVE-2024-56326, CVE-2024-56201, CVE-2025-27516 (évasion de la sandbox) | 3.1.6 |
+| requests | 2.31.0 | CVE-2024-35195 (`verify=False` persistant), CVE-2024-47081 (fuite de `.netrc`), CVE-2026-25645 | 2.33.0 |
+
+Pour les dépendances Python, Trivy `fs` ne remonte **rien** au seuil `HIGH,CRITICAL` : ces CVE sont classées moyennes ou basses. C'est donc pip-audit, sans filtre de sévérité, qui bloque. Les deux outils sont complémentaires : pip-audit est plus exhaustif sur Python, Trivy couvre aussi l'OS de l'image.
+
+**Image (Trivy `image`)** : 11 vulnérabilités HIGH (6 CVE distinctes) dans les paquets Debian 13 de l'image de base `python:3.12-slim`, toutes avec un correctif disponible.
+
+| Paquet(s) | CVE | Sévérité | Corrigé en |
+|---|---|---|---|
+| `libc-bin`, `libc6` | CVE-2026-136270 (glibc, élévation de privilèges) | HIGH | 2.41-12+deb13u6 |
+| `libssl3t64`, `openssl`, `openssl-provider-legacy` | CVE-2026-107494, CVE-2026-124709 (DoS QUIC) | HIGH | 3.5.10-1~deb13u1 |
+| `libzstd1` | CVE-2026-124851 (fuite d'information) | HIGH | 1.5.7+dfsg-1+deb13u1 |
+| `login.defs`, `passwd` | CVE-2026-150246 (shadow-utils, élévation locale) | HIGH | 1:4.17.5-0+deb13u1 |
+
+Piste de correction (TP 3C) : reconstruire sur une image de base à jour, ou ajouter `apt-get upgrade` dans le Dockerfile.
+
+**Secrets (gitleaks)** : aucun nouveau secret ; les empreintes des secrets révoqués sont dans `.gitleaksignore`.
+
 ## Jour 4 – DAST, non-régression, performance du pipeline
