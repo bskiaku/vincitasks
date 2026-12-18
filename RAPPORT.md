@@ -270,4 +270,106 @@ Piste de correction (TP 3C) : reconstruire sur une image de base à jour, ou ajo
 
 **Secrets (gitleaks)** : aucun nouveau secret ; les empreintes des secrets révoqués sont dans `.gitleaksignore`.
 
+#### Étape 9 : corriger le code
+
+Le travail a été fait sur la branche `fix/securite`. Méthode : écrire le test d'abord, constater qu'il échoue, puis corriger.
+
+Les tests sont dans `tests/test_security.py` :
+
+| Test | Ce qu'il vérifie |
+|---|---|
+| `test_recherche_injection_sql` | `GET /tasks/search?q=' OR '1'='1` ne renvoie aucune tâche |
+| `test_import_yaml_objet_python_refuse` | Un document YAML contenant `!!python/object/apply:os.system` est refusé (400) |
+| `test_serveur_dev_securise` | `wsgi.py` ne lance pas le serveur avec `debug=True` ni sur `0.0.0.0` |
+
+**Sur l'ancien code : 3 tests en échec.**
+- La recherche renvoyait toutes les tâches : `' OR '1'='1` rendait la condition SQL toujours vraie.
+- L'import YAML exécutait la commande et répondait 201 au lieu de 400.
+- `wsgi.py` contenait `debug=True` et `host="0.0.0.0"`.
+
+![Tests en échec](captures/j3-tests-echec.png)
+
+Corrections :
+
+| Faille | Avant | Après |
+|---|---|---|
+| Injection SQL (`app/routes.py`) | `q` concaténé dans la requête | Requête paramétrée : `LIKE ?` avec `f"%{q}%"` |
+| Désérialisation YAML (`app/routes.py`) | `yaml.load(..., Loader=yaml.Loader)` | `yaml.safe_load`, erreur 400 si le document est invalide ou n'est pas une liste |
+| Serveur de dev (`wsgi.py`) | `app.run(host="0.0.0.0", port=8000, debug=True)` | `app.run(host="127.0.0.1", port=8000)` |
+
+**Après correction : 12 tests passent** (les 9 existants et les 3 de sécurité). Bandit `--severity-level medium` ne remonte plus rien.
+
+![Tests au vert](captures/j3-tests-succes.png)
+
+#### Étape 10 : mise à jour des dépendances
+
+pip-audit sur l'ancien `requirements.txt` : **25 vulnérabilités dans 4 paquets**.
+
+| Paquet | Avant | Après | Vulnérabilités corrigées |
+|---|---|---|---|
+| Flask | 3.0.3 | 3.1.3 | CVE-2026-27205 |
+| Werkzeug | 3.0.3 | 3.1.9 | CVE-2024-49766, CVE-2024-49767, CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 |
+| Jinja2 | 3.1.4 | 3.1.6 | CVE-2024-56201, CVE-2024-56326, CVE-2025-27516 |
+| requests | 2.31.0 | 2.34.2 | CVE-2024-35195, CVE-2024-47081, CVE-2026-25645 |
+| gunicorn | 22.0.0 | 27.0.1 | Mise à jour par précaution (version récente) |
+| PyYAML | 6.0.2 | 6.0.5 | Mise à jour proposée par Dependabot |
+
+Flask et Werkzeug ont été mis à jour ensemble : Flask 3.1 a besoin de Werkzeug 3.1, ce qui explique l'échec de la PR Dependabot qui mettait à jour Flask seul.
+
+Après mise à jour : tests au vert, `pip-audit -r requirements.txt` affiche `No known vulnerabilities found`, et l'image démarre correctement (`/health` répond).
+
+![pip-audit sans vulnérabilité](captures/j3-pip-audit.png)
+
+#### Étape 11 : vulnérabilités de l'image et exception
+
+Le scan Trivy de l'image a trouvé des failles HIGH dans les paquets système de l'image de base Debian. Toutes avaient un correctif disponible :
+
+| Paquet | CVE | Installé | Corrigé |
+|---|---|---|---|
+| libc-bin, libc6 | CVE-2026-136270 | 2.41-12+deb13u5 | 2.41-12+deb13u6 |
+| libssl3t64, openssl, openssl-provider-legacy | CVE-2026-107494, CVE-2026-124709 | 3.5.9-1~deb13u1 | 3.5.10-1~deb13u1 |
+| libzstd1 | CVE-2026-124851 | 1.5.7+dfsg-1 | 1.5.7+dfsg-1+deb13u1 |
+| login.defs, passwd | CVE-2026-150246 | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 |
+
+La règle R3 interdit une faille haute disposant d'un correctif : on a donc corrigé, et non ignoré. Le Dockerfile met maintenant à jour les paquets système dans l'image finale :
+
+    RUN apt-get update \
+        && apt-get upgrade -y --no-install-recommends \
+        && rm -rf /var/lib/apt/lists/*
+
+Le job Image passe ensuite au vert.
+
+Comme aucune faille ne reste sans correctif, `.trivyignore` contient une **exception fictive** qui montre le format attendu par la règle R8 :
+
+    # Identifiant    : CVE-2099-00001
+    # Composant      : exemple-lib 1.0.0
+    # Justification  : aucun correctif publié ; la fonction vulnérable n'est pas utilisée par VinciTasks
+    # Validé par     : RSSI VinciTasks (fictif), le 18/12/2026
+    # Expiration     : 17/01/2027 (30 jours) ; à réexaminer avant cette date
+    CVE-2099-00001 exp:2027-01-17
+
+Trivy applique lui-même la date d'expiration (`exp:`) : passé cette date, l'exception ne s'applique plus et la faille redevient bloquante.
+
+#### Fusion
+
+Les alertes Semgrep `github-actions-mutable-action-tag` (actions non épinglées par SHA) ont été fermées en « Won't fix », avec une justification : seules `checkout` et `setup-python` doivent être épinglées selon le TP, et le risque résiduel est documenté. La PR a ensuite été fusionnée avec tous les contrôles au vert.
+
+![PR verte](captures/j3-pr-verte.png)
+
+#### Étape 12 : matrice de conformité PSSI
+
+| Règle | Contrôle automatisé | Où dans le pipeline | Preuve produite | Limite ou risque résiduel |
+|---|---|---|---|---|
+| R1 – Aucun secret dans le code ni l'historique, révocation sous 24 h | gitleaks (règles et entropie), push protection GitHub | Pre-commit sur le poste, job `secrets` de `security.yml` (historique complet), au push chez GitHub | Commit refusé en local, job `Secrets (gitleaks)` vert, `.gitleaksignore` daté | Les anciens secrets restent dans l'historique (révoqués, pas de réécriture). Le hook pre-commit peut être contourné avec `--no-verify`. La révocation sous 24 h reste une action humaine. |
+| R2 – Revue par une personne distincte et approbation tracée avant production | Ruleset `protect-main` (PR obligatoire, résolution des conversations), environnement `production` avec relecteur requis | GitHub : fusion des PR et job `deploy-production` | Historique des PR et des revues, journal des déploiements approuvés | L'option « Prevent self-review » n'est pas activée : l'auteur peut approuver son propre déploiement. Proposition : un second relecteur obligatoire. |
+| R3 – Aucune vulnérabilité haute ou critique corrigeable en production | pip-audit, Trivy `fs` et Trivy `image` (HIGH et CRITICAL, `ignore-unfixed`, `exit-code 1`) | Jobs `sca` et `image` de `security.yml`, checks obligatoires de `main` | Jobs verts, rapports dans les logs | Les failles sans correctif ne bloquent pas (`ignore-unfixed`). Une CVE peut apparaître après le déploiement : le scan hebdomadaire la détecte, mais ne redéploie pas automatiquement. |
+| R4 – Analyse de sécurité à chaque modification, anomalies moyennes ou plus bloquantes | Bandit `--severity-level medium` (bloquant), Semgrep `p/python` et `p/owasp-topten` | Jobs `bandit` et `sast` à chaque PR et push sur `main` | Job Bandit vert, alertes SARIF dans Security › Code scanning | Semgrep n'est pas bloquant (rapport seulement). Le SAST ne voit pas la configuration réelle ni le comportement à l'exécution. |
+| R5 – Image de base minimale, sans root, analysée avant publication | Dockerfile `python:3.12-slim` multi-stage, `USER 10001`, `apt-get upgrade`, scan Trivy de l'image | Dockerfile, job `image` de `security.yml`, check obligatoire avant fusion | Job Image vert, `docker exec … id` → `uid=10001` | Le scan a lieu sur la PR, pas dans `cd.yml` juste avant la publication. Proposition : ajouter le scan Trivy dans le job `image` de `cd.yml`. |
+| R6 – SBOM produit et conservé pour chaque version | Trivy `format: cyclonedx` | Job `image` de `security.yml` | Artefact `sbom-cyclonedx` (90 jours) | Le SBOM n'est pas attaché aux releases (`v1.x.x`) et n'est gardé que 90 jours. Proposition : le générer dans `cd.yml` et le joindre à la release GitHub. |
+| R7 – Moindre privilège, secrets dans un gestionnaire dédié | `permissions: {}` puis droits par job, `persist-credentials: false`, actions épinglées par SHA, secrets d'environnement GitHub | Tous les workflows, environnement `production` | Fichiers de workflow relus en PR, secret `SECRET_KEY` masqué (`***`) dans les logs | Les secrets GitHub ne sont pas un coffre dédié (pas de rotation automatique ni d'audit détaillé). Seuls `checkout` et `setup-python` sont épinglés par SHA. Proposition : OIDC avec un coffre (Vault, Azure Key Vault). |
+| R8 – Dérogation justifiée, validée par le RSSI, 30 jours maximum | `.trivyignore` avec `exp:` (expiration appliquée par Trivy), `.gitleaksignore` | Fichiers du dépôt, modifiés uniquement par PR relue | Historique Git des fichiers d'exception, date d'expiration | La validation par le RSSI n'est pas imposée techniquement (simple commentaire). `.gitleaksignore` n'a pas de date d'expiration. Proposition : CODEOWNERS avec le RSSI comme relecteur obligatoire sur ces fichiers. |
+| R9 – Tests de sécurité dynamiques en recette avant production | **Non couverte** | — | — | Aucun DAST dans le pipeline. Proposition : ajouter un scan OWASP ZAP (`zaproxy/action-baseline`) dans `deploy-recette`, bloquant avant `deploy-production`. |
+| R10 – Journaux et preuves conservés au moins 90 jours | Rétention GitHub Actions, artefacts avec `retention-days: 90` | Paramètres du dépôt, `upload-artifact` | SBOM conservé 90 jours, logs des exécutions | Les preuves restent dans GitHub, dont la rétention peut être réduite par un administrateur. Le rapport JUnit et les logs ne sont pas exportés. Proposition : exporter les preuves vers un stockage dédié (archivage, SIEM). |
+
+
 ## Jour 4 – DAST, non-régression, performance du pipeline
